@@ -67,7 +67,7 @@
 <body>
 
 <h1>Pre-Open Market Filter</h1>
-<div class="sub">Upload the MW-Pre-Open-Market CSV or drop it / paste a URL → shows stocks with daily change ≥ threshold (default 2%).</div>
+<div class="sub">Upload / drop the pre-open CSV (equity or NSE F&O) → shows stocks with daily change ≥ threshold (default 2%).</div>
 
 <div class="controls">
   <label>Threshold (%): <input id="threshold" type="number" value="2" min="0" step="0.1"></label>
@@ -102,13 +102,12 @@
 
 <script>
 // ================================================================
-// CONFIG — set your auto-load source here (leave '' to disable)
-// Examples:
-//   './data/preopen.csv'                          (same repo, no CORS)
-//   'https://example.com/preopen.csv'             (needs CORS enabled)
+// CONFIG — auto-load source (leave '' to disable)
+// Only reliable with a SAME-ORIGIN file (no CORS), e.g. './data/preopen.csv'
+// produced by a GitHub Action or manual export. nseindia.in blocks browser fetch.
 // ================================================================
-const AUTO_CSV_URL = '/data/preopen.csv';
-const AUTO_REFRESH_MS = 60_000;   // refresh every 60s if AUTO_CSV_URL set
+const AUTO_CSV_URL = '';
+const AUTO_REFRESH_MS = 60_000;
 
 // ---------- CSV parser (handles quoted commas) ----------
 function parseCSV(text) {
@@ -221,45 +220,71 @@ function render() {
   tbody.appendChild(frag);
 }
 
-// ---------- Shared CSV ingest ----------
+// ---------- Header alias helper ----------
+// Returns index of first header matching any alias (case-insensitive, trimmed).
+function findCol(header, ...aliases) {
+  for (const a of aliases) {
+    const i = header.findIndex(h => h === a);
+    if (i >= 0) return i;
+  }
+  return -1;
+}
+
+// ---------- Shared CSV ingest (accepts equity + NSE F&O schemas) ----------
 function loadCSVText(text, sourceLabel) {
   const rows = parseCSV(text);
   if (!rows.length) throw new Error('Empty CSV');
 
-  const header = rows[0].map(h => h.trim().toUpperCase());
-  const idx = (name) => header.findIndex(h => h === name);
+  // Find the header row: first row containing SYMBOL and %CHANGE (NSE HTML export
+  // sometimes has title/summary rows above the real header).
+  let headerRowIdx = -1;
+  let header = null;
+  for (let i = 0; i < Math.min(rows.length, 10); i++) {
+    const h = rows[i].map(x => x.trim().toUpperCase());
+    if (h.includes('SYMBOL') && h.some(x => x === '%CHANGE' || x === '% CHANGE')) {
+      headerRowIdx = i;
+      header = h;
+      break;
+    }
+  }
+  if (headerRowIdx < 0) throw new Error('Could not locate header row with SYMBOL and %CHANGE.');
 
-  const cSym   = idx('SYMBOL');
-  const cPrev  = idx('PREV. CLOSE');
-  const cFinal = idx('FINAL PRICE');
-  const cChg   = idx('CHANGE');
-  const cPct   = idx('%CHANGE');
-  const cVol   = idx('FINAL VOLUME');
-  const cVal   = idx('VALUE (₹ CRORES)');
-  const cHi    = idx('52 WEEK HIGH');
-  const cLo    = idx('52 WEEK LOW');
+  const cSym   = findCol(header, 'SYMBOL');
+  const cPrev  = findCol(header, 'PREV. CLOSE', 'PREV CLOSE', 'PREVIOUS CLOSE');
+  const cFinal = findCol(header, 'FINAL PRICE', 'IEP', 'FINAL');
+  const cChg   = findCol(header, 'CHANGE');
+  const cPct   = findCol(header, '%CHANGE', '% CHANGE', 'PCT CHANGE', 'PERCENT CHANGE');
+  const cVol   = findCol(header, 'FINAL VOLUME', 'FINAL VOLUME (CONTRACTS)', 'FINAL VOLUME (CONTRACT)');
+  const cVal   = findCol(header, 'VALUE (₹ CRORES)', 'VALUE (₹ CRORE)', 'VALUE', 'VALUE (₹ CRORES)');
+  const cHi    = findCol(header, '52 WEEK HIGH', '52W HIGH');
+  const cLo    = findCol(header, '52 WEEK LOW', '52W LOW');
 
   if (cSym < 0 || cPct < 0)
     throw new Error('Missing SYMBOL or %CHANGE column in header.');
 
   allRows = [];
-  for (let i = 1; i < rows.length; i++) {
+  for (let i = headerRowIdx + 1; i < rows.length; i++) {
     const row = rows[i];
     if (!row || row.length < 2) continue;
     const symbol = (row[cSym] || '').trim();
-    if (!symbol) continue;
+    // Skip blank and the "Total" summary row
+    if (!symbol || /^total$/i.test(symbol)) continue;
+
     allRows.push({
       symbol,
-      prevClose:  num(row[cPrev]),
-      finalPrice: num(row[cFinal]),
-      change:     num(row[cChg]),
+      prevClose:  cPrev  >= 0 ? num(row[cPrev])  : NaN,
+      finalPrice: cFinal >= 0 ? num(row[cFinal]) : NaN,
+      change:     cChg   >= 0 ? num(row[cChg])   : NaN,
       pct:        num(row[cPct]),
-      volume:     num(row[cVol]),
-      value:      num(row[cVal]),
-      high52:     num(row[cHi]),
-      low52:      num(row[cLo]),
+      volume:     cVol   >= 0 ? num(row[cVol])   : NaN,
+      value:      cVal   >= 0 ? num(row[cVal])   : NaN,
+      high52:     cHi    >= 0 ? num(row[cHi])    : NaN,
+      low52:      cLo    >= 0 ? num(row[cLo])    : NaN,
     });
   }
+
+  if (!allRows.length) throw new Error('No data rows found.');
+
   lastLoadedAt = new Date();
   lastSource = sourceLabel;
   render();
@@ -287,7 +312,7 @@ async function fetchCSV(url, label) {
     loadCSVText(text, label || url);
   } catch (err) {
     stats.textContent = '⚠ Could not load ' + (label || url) + ': ' + err.message +
-      ' (CORS or network issue — try uploading manually)';
+      ' (CORS or network issue — try uploading the file manually)';
     console.error(err);
   }
 }
