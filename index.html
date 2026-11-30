@@ -14,7 +14,7 @@
   .sub { color: #94a3b8; font-size: 13px; margin-bottom: 18px; }
   .controls {
     display: flex; flex-wrap: wrap; gap: 12px; align-items: center;
-    background: #1e293b; padding: 14px; border-radius: 10px; margin-bottom: 18px;
+    background: #1e293b; padding: 14px; border-radius: 10px; margin-bottom: 14px;
   }
   .controls label { font-size: 13px; color: #cbd5e1; }
   input[type="number"] {
@@ -22,6 +22,21 @@
     background: #0f172a; color: #e2e8f0; font-size: 14px;
   }
   input[type="file"] { color: #cbd5e1; font-size: 13px; }
+  #urlInput {
+    flex: 1; min-width: 200px; padding: 6px 8px; border-radius: 6px;
+    border: 1px solid #334155; background: #0f172a; color: #e2e8f0; font-size: 13px;
+  }
+  #loadUrlBtn {
+    padding: 6px 14px; border-radius: 6px; border: none;
+    background: #2563eb; color: #fff; font-size: 13px; cursor: pointer;
+  }
+  #loadUrlBtn:hover { background: #1d4ed8; }
+  #dropZone {
+    border: 2px dashed #334155; border-radius: 10px; padding: 18px;
+    text-align: center; color: #94a3b8; font-size: 13px; margin-bottom: 14px;
+    transition: all .15s;
+  }
+  #dropZone.dragover { border-color: #38bdf8; background: #1e293b; color: #e2e8f0; }
   .stats { font-size: 13px; color: #94a3b8; margin-bottom: 12px; }
   .stats b { color: #38bdf8; }
   table {
@@ -32,7 +47,8 @@
   th:first-child, td:first-child { text-align: left; }
   thead th {
     background: #334155; color: #f1f5f9; font-weight: 600;
-    position: sticky; top: 0; font-size: 12px; text-transform: uppercase; letter-spacing: .04em;
+    position: sticky; top: 0; font-size: 12px;
+    text-transform: uppercase; letter-spacing: .04em;
   }
   tbody tr { border-bottom: 1px solid #273449; }
   tbody tr:hover { background: #263449; }
@@ -51,13 +67,17 @@
 <body>
 
 <h1>Pre-Open Market Filter</h1>
-<div class="sub">Upload the MW-Pre-Open-Market CSV → shows stocks with daily change ≥ threshold (default 2%).</div>
+<div class="sub">Upload the MW-Pre-Open-Market CSV or drop it / paste a URL → shows stocks with daily change ≥ threshold (default 2%).</div>
 
 <div class="controls">
   <label>Threshold (%): <input id="threshold" type="number" value="2" min="0" step="0.1"></label>
   <label><input id="absOnly" type="checkbox" checked> Absolute value (|%|)</label>
   <input id="fileInput" type="file" accept=".csv,text/csv">
+  <input id="urlInput" type="text" placeholder="Or paste CSV URL…">
+  <button id="loadUrlBtn">Load URL</button>
 </div>
+
+<div id="dropZone">⬇ Drop a CSV file or drag a link here · or use the upload above</div>
 
 <div class="stats" id="stats">No file loaded.</div>
 
@@ -81,14 +101,20 @@
 <div id="empty" class="empty">Upload a CSV file to begin.</div>
 
 <script>
+// ================================================================
+// CONFIG — set your auto-load source here (leave '' to disable)
+// Examples:
+//   './data/preopen.csv'                          (same repo, no CORS)
+//   'https://example.com/preopen.csv'             (needs CORS enabled)
+// ================================================================
+const AUTO_CSV_URL = '';
+const AUTO_REFRESH_MS = 60_000;   // refresh every 60s if AUTO_CSV_URL set
+
 // ---------- CSV parser (handles quoted commas) ----------
 function parseCSV(text) {
-  // strip BOM
   if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1);
-
   const rows = [];
   let row = [], field = '', inQuotes = false;
-
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
     if (inQuotes) {
@@ -108,17 +134,15 @@ function parseCSV(text) {
   return rows;
 }
 
-// Parse a number that may be like "1,097.50" or "-" or "10,97,361"
 function num(v) {
   if (v == null) return NaN;
   v = String(v).trim();
   if (v === '' || v === '-') return NaN;
-  v = v.replace(/,/g, '');     // remove Indian & Western commas
+  v = v.replace(/,/g, '');
   const n = parseFloat(v);
   return isNaN(n) ? NaN : n;
 }
 
-// Indian group formatting for volume (10,97,361) — simple toLocaleString
 function fmtQty(n) {
   if (isNaN(n)) return '—';
   return n.toLocaleString('en-IN');
@@ -134,14 +158,17 @@ function fmtSigned(n) {
 }
 
 // ---------- State ----------
-let allRows = []; // objects with parsed values
+let allRows = [];
+let lastLoadedAt = null;
+let lastSource = '';
 
-// ---------- Render ----------
+// ---------- DOM refs ----------
 const tbody = document.getElementById('tbody');
 const table = document.getElementById('resultTable');
 const empty = document.getElementById('empty');
 const stats = document.getElementById('stats');
 
+// ---------- Render ----------
 function render() {
   const threshold = parseFloat(document.getElementById('threshold').value) || 0;
   const useAbs = document.getElementById('absOnly').checked;
@@ -150,15 +177,15 @@ function render() {
     if (isNaN(r.pct)) return false;
     return useAbs ? Math.abs(r.pct) >= threshold : r.pct >= threshold;
   });
-
-  // sort by % change descending (gainers first)
   filtered.sort((a, b) => b.pct - a.pct);
 
   const gainers = filtered.filter(r => r.pct > 0).length;
   const losers  = filtered.filter(r => r.pct < 0).length;
 
   stats.innerHTML =
-    `Loaded <b>${allRows.length}</b> stocks · Matching <b>${filtered.length}</b> ` +
+    `Loaded <b>${allRows.length}</b> stocks from <b>${lastSource || '—'}</b>` +
+    (lastLoadedAt ? ` · <span style="color:#64748b">${lastLoadedAt.toLocaleTimeString('en-IN')}</span>` : '') +
+    ` · Matching <b>${filtered.length}</b> ` +
     `(<span class="up">${gainers} up</span>, <span class="down">${losers} down</span>) ` +
     `· Threshold: <b>${useAbs ? '|' : ''}${threshold}%${useAbs ? '|' : ''}</b>`;
 
@@ -166,7 +193,9 @@ function render() {
   if (!filtered.length) {
     table.classList.add('hidden');
     empty.classList.remove('hidden');
-    empty.textContent = allRows.length ? 'No stocks match the threshold.' : 'Upload a CSV file to begin.';
+    empty.textContent = allRows.length
+      ? 'No stocks match the threshold.'
+      : 'Upload a CSV file to begin.';
     return;
   }
   table.classList.remove('hidden');
@@ -192,63 +221,122 @@ function render() {
   tbody.appendChild(frag);
 }
 
-// ---------- File load ----------
+// ---------- Shared CSV ingest ----------
+function loadCSVText(text, sourceLabel) {
+  const rows = parseCSV(text);
+  if (!rows.length) throw new Error('Empty CSV');
+
+  const header = rows[0].map(h => h.trim().toUpperCase());
+  const idx = (name) => header.findIndex(h => h === name);
+
+  const cSym   = idx('SYMBOL');
+  const cPrev  = idx('PREV. CLOSE');
+  const cFinal = idx('FINAL PRICE');
+  const cChg   = idx('CHANGE');
+  const cPct   = idx('%CHANGE');
+  const cVol   = idx('FINAL VOLUME');
+  const cVal   = idx('VALUE (₹ CRORES)');
+  const cHi    = idx('52 WEEK HIGH');
+  const cLo    = idx('52 WEEK LOW');
+
+  if (cSym < 0 || cPct < 0)
+    throw new Error('Missing SYMBOL or %CHANGE column in header.');
+
+  allRows = [];
+  for (let i = 1; i < rows.length; i++) {
+    const row = rows[i];
+    if (!row || row.length < 2) continue;
+    const symbol = (row[cSym] || '').trim();
+    if (!symbol) continue;
+    allRows.push({
+      symbol,
+      prevClose:  num(row[cPrev]),
+      finalPrice: num(row[cFinal]),
+      change:     num(row[cChg]),
+      pct:        num(row[cPct]),
+      volume:     num(row[cVol]),
+      value:      num(row[cVal]),
+      high52:     num(row[cHi]),
+      low52:      num(row[cLo]),
+    });
+  }
+  lastLoadedAt = new Date();
+  lastSource = sourceLabel;
+  render();
+}
+
+// ---------- File upload ----------
 document.getElementById('fileInput').addEventListener('change', (e) => {
   const file = e.target.files[0];
   if (!file) return;
   const reader = new FileReader();
   reader.onload = () => {
-    try {
-      const rows = parseCSV(reader.result);
-      if (!rows.length) { alert('Empty file'); return; }
-
-      const header = rows[0].map(h => h.trim().toUpperCase());
-      const idx = (name) => header.findIndex(h => h === name);
-      const cSym = idx('SYMBOL');
-      const cPrev = idx('PREV. CLOSE');
-      const cFinal = idx('FINAL PRICE');
-      const cChg = idx('CHANGE');
-      const cPct = idx('%CHANGE');
-      const cVol = idx('FINAL VOLUME');
-      const cVal = idx('VALUE (₹ CRORES)');
-      const cHi = idx('52 WEEK HIGH');
-      const cLo = idx('52 WEEK LOW');
-
-      if (cSym < 0 || cPct < 0) {
-        alert('Could not find SYMBOL or %CHANGE columns in the header.');
-        return;
-      }
-
-      allRows = [];
-      for (let i = 1; i < rows.length; i++) {
-        const row = rows[i];
-        if (!row || row.length < 2) continue;
-        const symbol = (row[cSym] || '').trim();
-        if (!symbol) continue;
-
-        allRows.push({
-          symbol,
-          prevClose:  num(row[cPrev]),
-          finalPrice: num(row[cFinal]),
-          change:     num(row[cChg]),
-          pct:        num(row[cPct]),
-          volume:     num(row[cVol]),
-          value:      num(row[cVal]),
-          high52:     num(row[cHi]),
-          low52:      num(row[cLo]),
-        });
-      }
-
-      render();
-    } catch (err) {
-      console.error(err);
-      alert('Failed to parse CSV: ' + err.message);
-    }
+    try { loadCSVText(reader.result, file.name); }
+    catch (err) { alert('Failed: ' + err.message); }
   };
   reader.readAsText(file, 'UTF-8');
 });
 
-// re-render on control changes
+// ---------- Fetch from URL ----------
+async function fetchCSV(url, label) {
+  stats.textContent = 'Loading from ' + (label || url) + '…';
+  try {
+    const res = await fetch(url, { cache: 'no-store' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const text = await res.text();
+    loadCSVText(text, label || url);
+  } catch (err) {
+    stats.textContent = '⚠ Could not load ' + (label || url) + ': ' + err.message +
+      ' (CORS or network issue — try uploading manually)';
+    console.error(err);
+  }
+}
+
+document.getElementById('loadUrlBtn').addEventListener('click', () => {
+  const url = document.getElementById('urlInput').value.trim();
+  if (url) fetchCSV(url);
+});
+document.getElementById('urlInput').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') document.getElementById('loadUrlBtn').click();
+});
+
+// ---------- Drag & drop (files AND links) ----------
+const dropZone = document.getElementById('dropZone');
+['dragenter','dragover'].forEach(ev =>
+  dropZone.addEventListener(ev, e => { e.preventDefault(); dropZone.classList.add('dragover'); })
+);
+['dragleave','drop'].forEach(ev =>
+  dropZone.addEventListener(ev, e => { e.preventDefault(); dropZone.classList.remove('dragover'); })
+);
+
+dropZone.addEventListener('drop', async (e) => {
+  e.preventDefault();
+
+  // Case A: local file dropped
+  const file = e.dataTransfer.files && e.dataTransfer.files[0];
+  if (file) {
+    try { loadCSVText(await file.text(), file.name); }
+    catch (err) { alert('Failed: ' + err.message); }
+    return;
+  }
+
+  // Case B: link dragged from browser
+  const url = e.dataTransfer.getData('text/uri-list') ||
+              e.dataTransfer.getData('text/plain');
+  if (url && /^https?:\/\//.test(url.trim())) {
+    fetchCSV(url.trim());
+  } else {
+    stats.textContent = 'Dropped item was not a file or a URL.';
+  }
+});
+
+// ---------- Auto-load on startup ----------
+if (AUTO_CSV_URL) {
+  fetchCSV(AUTO_CSV_URL, 'auto (' + AUTO_CSV_URL + ')');
+  setInterval(() => fetchCSV(AUTO_CSV_URL, 'auto (' + AUTO_CSV_URL + ')'), AUTO_REFRESH_MS);
+}
+
+// ---------- Control listeners ----------
 document.getElementById('threshold').addEventListener('input', render);
 document.getElementById('absOnly').addEventListener('change', render);
 </script>
