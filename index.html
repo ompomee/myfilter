@@ -1,113 +1,12 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Pre-Open Filter — ≥2% Change</title>
-<style>
-  * { box-sizing: border-box; }
-  body {
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
-    margin: 0; padding: 24px; background: #0f172a; color: #e2e8f0;
-  }
-  h1 { font-size: 20px; margin: 0 0 4px; }
-  .sub { color: #94a3b8; font-size: 13px; margin-bottom: 18px; }
-  .controls {
-    display: flex; flex-wrap: wrap; gap: 12px; align-items: center;
-    background: #1e293b; padding: 14px; border-radius: 10px; margin-bottom: 14px;
-  }
-  .controls label { font-size: 13px; color: #cbd5e1; }
-  input[type="number"] {
-    width: 80px; padding: 6px 8px; border-radius: 6px; border: 1px solid #334155;
-    background: #0f172a; color: #e2e8f0; font-size: 14px;
-  }
-  input[type="file"] { color: #cbd5e1; font-size: 13px; }
-  #urlInput {
-    flex: 1; min-width: 200px; padding: 6px 8px; border-radius: 6px;
-    border: 1px solid #334155; background: #0f172a; color: #e2e8f0; font-size: 13px;
-  }
-  #loadUrlBtn {
-    padding: 6px 14px; border-radius: 6px; border: none;
-    background: #2563eb; color: #fff; font-size: 13px; cursor: pointer;
-  }
-  #loadUrlBtn:hover { background: #1d4ed8; }
-  #dropZone {
-    border: 2px dashed #334155; border-radius: 10px; padding: 18px;
-    text-align: center; color: #94a3b8; font-size: 13px; margin-bottom: 14px;
-    transition: all .15s;
-  }
-  #dropZone.dragover { border-color: #38bdf8; background: #1e293b; color: #e2e8f0; }
-  .stats { font-size: 13px; color: #94a3b8; margin-bottom: 12px; }
-  .stats b { color: #38bdf8; }
-  table {
-    width: 100%; border-collapse: collapse; font-size: 13px;
-    background: #1e293b; border-radius: 10px; overflow: hidden;
-  }
-  th, td { padding: 9px 12px; text-align: right; white-space: nowrap; }
-  th:first-child, td:first-child { text-align: left; }
-  thead th {
-    background: #334155; color: #f1f5f9; font-weight: 600;
-    position: sticky; top: 0; font-size: 12px;
-    text-transform: uppercase; letter-spacing: .04em;
-  }
-  tbody tr { border-bottom: 1px solid #273449; }
-  tbody tr:hover { background: #263449; }
-  .up   { color: #4ade80; font-weight: 600; }
-  .down { color: #f87171; font-weight: 600; }
-  .empty { color: #94a3b8; padding: 30px; text-align: center; }
-  .badge {
-    display: inline-block; padding: 2px 8px; border-radius: 99px;
-    font-size: 11px; font-weight: 600;
-  }
-  .badge.up { background: #14532d; color: #86efac; }
-  .badge.down { background: #7f1d1d; color: #fca5a5; }
-  .hidden { display: none; }
-</style>
-</head>
-<body>
-
-<h1>Pre-Open Market Filter</h1>
-<div class="sub">Upload / drop the pre-open CSV (equity or NSE F&O) → shows stocks with daily change ≥ threshold (default 2%).</div>
-
-<div class="controls">
-  <label>Threshold (%): <input id="threshold" type="number" value="2" min="0" step="0.1"></label>
-  <label><input id="absOnly" type="checkbox" checked> Absolute value (|%|)</label>
-  <input id="fileInput" type="file" accept=".csv,text/csv">
-  <input id="urlInput" type="text" placeholder="Or paste CSV URL…">
-  <button id="loadUrlBtn">Load URL</button>
-</div>
-
-<div id="dropZone">⬇ Drop a CSV file or drag a link here · or use the upload above</div>
-
-<div class="stats" id="stats">No file loaded.</div>
-
-<table id="resultTable" class="hidden">
-  <thead>
-    <tr>
-      <th>Symbol</th>
-      <th>Prev Close</th>
-      <th>Final Price</th>
-      <th>Change (₹)</th>
-      <th>% Change</th>
-      <th>Final Volume</th>
-      <th>Value (₹ Cr)</th>
-      <th>52W High</th>
-      <th>52W Low</th>
-    </tr>
-  </thead>
-  <tbody id="tbody"></tbody>
-</table>
-
-<div id="empty" class="empty">Upload a CSV file to begin.</div>
-
 <script>
 // ================================================================
-// CONFIG — auto-load source (leave '' to disable)
-// Only reliable with a SAME-ORIGIN file (no CORS), e.g. './data/preopen.csv'
-// produced by a GitHub Action or manual export. nseindia.in blocks browser fetch.
+// CONFIG — Auto-download from the web
 // ================================================================
-const AUTO_CSV_URL = 'data/preopen.csv';
-const AUTO_REFRESH_MS = 60_000;
+// We use a public CORS proxy to bypass NSE's browser block.
+// If this specific proxy fails, you can try others like 'https://api.allorigins.win/raw?url='
+const NSE_URL = 'https://www.nseindia.com/api/market-data-pre-open?key=FO'; 
+const AUTO_CSV_URL = 'https://corsproxy.io/?' + encodeURIComponent(NSE_URL);
+const AUTO_REFRESH_MS = 60_000; // refresh every 60s
 
 // ---------- CSV parser (handles quoted commas) ----------
 function parseCSV(text) {
@@ -194,7 +93,7 @@ function render() {
     empty.classList.remove('hidden');
     empty.textContent = allRows.length
       ? 'No stocks match the threshold.'
-      : 'Upload a CSV file to begin.';
+      : 'Waiting for data...';
     return;
   }
   table.classList.remove('hidden');
@@ -221,7 +120,6 @@ function render() {
 }
 
 // ---------- Header alias helper ----------
-// Returns index of first header matching any alias (case-insensitive, trimmed).
 function findCol(header, ...aliases) {
   for (const a of aliases) {
     const i = header.findIndex(h => h === a);
@@ -230,13 +128,11 @@ function findCol(header, ...aliases) {
   return -1;
 }
 
-// ---------- Shared CSV ingest (accepts equity + NSE F&O schemas) ----------
+// ---------- Shared CSV ingest ----------
 function loadCSVText(text, sourceLabel) {
   const rows = parseCSV(text);
   if (!rows.length) throw new Error('Empty CSV');
 
-  // Find the header row: first row containing SYMBOL and %CHANGE (NSE HTML export
-  // sometimes has title/summary rows above the real header).
   let headerRowIdx = -1;
   let header = null;
   for (let i = 0; i < Math.min(rows.length, 10); i++) {
@@ -259,15 +155,13 @@ function loadCSVText(text, sourceLabel) {
   const cHi    = findCol(header, '52 WEEK HIGH', '52W HIGH');
   const cLo    = findCol(header, '52 WEEK LOW', '52W LOW');
 
-  if (cSym < 0 || cPct < 0)
-    throw new Error('Missing SYMBOL or %CHANGE column in header.');
+  if (cSym < 0 || cPct < 0) throw new Error('Missing SYMBOL or %CHANGE column in header.');
 
   allRows = [];
   for (let i = headerRowIdx + 1; i < rows.length; i++) {
     const row = rows[i];
     if (!row || row.length < 2) continue;
     const symbol = (row[cSym] || '').trim();
-    // Skip blank and the "Total" summary row
     if (!symbol || /^total$/i.test(symbol)) continue;
 
     allRows.push({
@@ -282,15 +176,40 @@ function loadCSVText(text, sourceLabel) {
       low52:      cLo    >= 0 ? num(row[cLo])    : NaN,
     });
   }
-
   if (!allRows.length) throw new Error('No data rows found.');
-
   lastLoadedAt = new Date();
   lastSource = sourceLabel;
   render();
 }
 
-// ---------- File upload ----------
+// ---------- Fetch from web ----------
+async function fetchCSV(url, label) {
+  stats.textContent = 'Downloading live data from web...';
+  try {
+    const res = await fetch(url, { cache: 'no-store' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    
+    const text = await res.text();
+    
+    // Check if the proxy returned HTML/JSON instead of CSV (NSE API returns JSON)
+    if (text.trim().startsWith('{') || text.trim().startsWith('[')) {
+      throw new Error('Received JSON. (Note: NSE returns JSON, not CSV. You need a converter, or save the CSV manually).');
+    }
+
+    loadCSVText(text, label || url);
+  } catch (err) {
+    stats.innerHTML = `⚠ <b style="color:#f87171">Auto-load failed:</b> ${err.message} <br><span style="font-size:11px">Try dropping a manual CSV file below.</span>`;
+    console.error(err);
+  }
+}
+
+// ---------- Auto-load on startup ----------
+if (AUTO_CSV_URL) {
+  fetchCSV(AUTO_CSV_URL, 'NSE via Proxy');
+  setInterval(() => fetchCSV(AUTO_CSV_URL, 'NSE via Proxy'), AUTO_REFRESH_MS);
+}
+
+// ---------- File upload (fallback) ----------
 document.getElementById('fileInput').addEventListener('change', (e) => {
   const file = e.target.files[0];
   if (!file) return;
@@ -302,68 +221,31 @@ document.getElementById('fileInput').addEventListener('change', (e) => {
   reader.readAsText(file, 'UTF-8');
 });
 
-// ---------- Fetch from URL ----------
-async function fetchCSV(url, label) {
-  stats.textContent = 'Loading from ' + (label || url) + '…';
-  try {
-    const res = await fetch(url, { cache: 'no-store' });
-    if (!res.ok) throw new Error('HTTP ' + res.status);
-    const text = await res.text();
-    loadCSVText(text, label || url);
-  } catch (err) {
-    stats.textContent = '⚠ Could not load ' + (label || url) + ': ' + err.message +
-      ' (CORS or network issue — try uploading the file manually)';
-    console.error(err);
-  }
-}
-
 document.getElementById('loadUrlBtn').addEventListener('click', () => {
   const url = document.getElementById('urlInput').value.trim();
-  if (url) fetchCSV(url);
+  if (url) fetchCSV(url, 'Custom URL');
 });
 document.getElementById('urlInput').addEventListener('keydown', (e) => {
   if (e.key === 'Enter') document.getElementById('loadUrlBtn').click();
 });
 
-// ---------- Drag & drop (files AND links) ----------
+// ---------- Drag & drop (fallback) ----------
 const dropZone = document.getElementById('dropZone');
-['dragenter','dragover'].forEach(ev =>
-  dropZone.addEventListener(ev, e => { e.preventDefault(); dropZone.classList.add('dragover'); })
-);
-['dragleave','drop'].forEach(ev =>
-  dropZone.addEventListener(ev, e => { e.preventDefault(); dropZone.classList.remove('dragover'); })
-);
+['dragenter','dragover'].forEach(ev => dropZone.addEventListener(ev, e => { e.preventDefault(); dropZone.classList.add('dragover'); }));
+['dragleave','drop'].forEach(ev => dropZone.addEventListener(ev, e => { e.preventDefault(); dropZone.classList.remove('dragover'); }));
 
 dropZone.addEventListener('drop', async (e) => {
   e.preventDefault();
-
-  // Case A: local file dropped
   const file = e.dataTransfer.files && e.dataTransfer.files[0];
   if (file) {
     try { loadCSVText(await file.text(), file.name); }
     catch (err) { alert('Failed: ' + err.message); }
     return;
   }
-
-  // Case B: link dragged from browser
-  const url = e.dataTransfer.getData('text/uri-list') ||
-              e.dataTransfer.getData('text/plain');
-  if (url && /^https?:\/\//.test(url.trim())) {
-    fetchCSV(url.trim());
-  } else {
-    stats.textContent = 'Dropped item was not a file or a URL.';
-  }
+  const url = e.dataTransfer.getData('text/uri-list') || e.dataTransfer.getData('text/plain');
+  if (url && /^https?:\/\//.test(url.trim())) fetchCSV(url.trim(), 'Dropped Link');
 });
 
-// ---------- Auto-load on startup ----------
-if (AUTO_CSV_URL) {
-  fetchCSV(AUTO_CSV_URL, 'auto (' + AUTO_CSV_URL + ')');
-  setInterval(() => fetchCSV(AUTO_CSV_URL, 'auto (' + AUTO_CSV_URL + ')'), AUTO_REFRESH_MS);
-}
-
-// ---------- Control listeners ----------
 document.getElementById('threshold').addEventListener('input', render);
 document.getElementById('absOnly').addEventListener('change', render);
 </script>
-</body>
-</html>
